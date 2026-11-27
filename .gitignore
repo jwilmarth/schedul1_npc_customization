@@ -1,0 +1,19 @@
+# Build output
+bin/
+obj/
+*.user
+.vs/
+
+# Third-party type database (download it; see README)
+*.tpk
+
+# Extracted game data and dumps must never be committed (they contain the game's own assets)
+*.bin
+*_dump.txt
+*_rig.txt
+
+# Other projects that share this folder
+LogisticsTweaks/
+
+# Other repositories cloned into this folder
+repos/
