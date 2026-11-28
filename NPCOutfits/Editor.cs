@@ -126,7 +126,7 @@ namespace NPCOutfits
                 var move = PlayerSingleton<PlayerMovement>.Instance;
                 if (move != null) move.CanMove = enabled;
                 var inv = PlayerSingleton<PlayerInventory>.Instance;
-                if (inv != null) inv.SetInventoryEnabled(enabled);
+                if (inv != null) inv.SetEquippingEnabled(enabled); // not SetInventoryEnabled: that dropped the hotbar selection
             }
             catch (Exception e) { Mod.Log.Warning($"Could not change player controls: {e.Message}"); }
         }
@@ -156,7 +156,8 @@ namespace NPCOutfits
             if (_npc != null && (_npc.WasCollected || OutfitPatches.SafeId(_npc) == null)) { _npc = null; _npcId = null; }
             Preview.Update(_npc, _npcId);
             if (_bodyApplyAt >= 0 && Time.unscaledTime >= _bodyApplyAt) ApplyPendingBody();
-            if (Time.unscaledTime >= _npcListRefreshAt) RefreshNpcList(false);
+            // No periodic refresh: FindObjectsOfType costs ~50 ms here. The list is built when the editor opens and
+            // when you press Refresh.
         }
 
         // ---------------------------------------------------------------- NPC list

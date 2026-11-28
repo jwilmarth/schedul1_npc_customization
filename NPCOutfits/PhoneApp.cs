@@ -186,16 +186,6 @@ namespace NPCOutfits
             catch (Exception e) { Mod.Log.Warning($"Phone check failed: {e.Message}"); }
         }
 
-        // Backup for Esc: the pause menu may not open while the editor is up (or for a moment after Esc closes it).
-        [HarmonyPatch(typeof(Il2CppScheduleOne.UI.PauseMenu), nameof(Il2CppScheduleOne.UI.PauseMenu.CanTogglePause))]
-        static class PauseMenu_CanTogglePause
-        {
-            static void Postfix(ref bool __result)
-            {
-                if (Editor.IsOpen || Time.unscaledTime < Editor.BlockPauseUntil) __result = false;
-            }
-        }
-
         /// <summary>A simple generated icon: a purple-to-pink gradient with a white hanger-ish shape.</summary>
         static Sprite MakeSprite()
         {

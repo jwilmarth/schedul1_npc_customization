@@ -17,3 +17,6 @@ LogisticsTweaks/
 
 # Other repositories cloned into this folder
 repos/
+
+# Separate mod (its own repo, if any)
+Bums/
