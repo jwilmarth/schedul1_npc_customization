@@ -37,7 +37,10 @@ foreach (var f in Directory.GetFiles(gameData).Where(p => p.EndsWith(".assets"))
         bool followsBody = shapeNames.Contains("Gender") || shapeNames.Contains("Feminine") || bindCount >= 20;
         if (!followsBody) continue;
         uint verts = bf["m_VertexData"]["m_VertexCount"].AsUInt;
-        if (found.Any(x => x.name == name && x.bf["m_VertexData"]["m_VertexCount"].AsUInt == verts)) continue; // duplicate copy
+        // Same name and vertex count can still be a different variant (other bone set / bind space), so the
+        // bindposes are part of the identity. Keep every distinct variant; the mod picks the one matching the game's.
+        string sig = BindSig(bf);
+        if (found.Any(x => x.name == name && x.bf["m_VertexData"]["m_VertexCount"].AsUInt == verts && BindSig(x.bf) == sig)) continue; // exact duplicate
         found.Add((name, inst, bf));
     }
 }
@@ -56,6 +59,14 @@ using (var w = new BinaryWriter(File.Create(outPath)))
 }
 Console.WriteLine($"Wrote {outPath}");
 return 0;
+
+static string BindSig(AssetTypeValueField bf)
+{
+    var sb = new System.Text.StringBuilder();
+    foreach (var m in bf["m_BindPose"]["Array"].Children)
+        foreach (var c in m.Children) sb.Append(Math.Round(c.AsFloat, 3)).Append(',');
+    return sb.ToString();
+}
 
 static class MeshWriter
 {

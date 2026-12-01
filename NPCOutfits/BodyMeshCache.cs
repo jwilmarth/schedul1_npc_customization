@@ -27,7 +27,7 @@ namespace NPCOutfits
             public List<(string name, List<(float w, Vector3[] dv, Vector3[] dn, Vector3[] dt)> frames)> Shapes = new();
         }
 
-        static Dictionary<string, Entry> _entries;          // key: name|vertexCount
+        static Dictionary<string, List<Entry>> _entries;    // key: name|vertexCount; several variants can share a key
         static readonly Dictionary<IntPtr, Mesh> _built = new(); // original mesh -> readable copy
         static bool _loadFailed;
 
@@ -49,9 +49,24 @@ namespace NPCOutfits
         static Mesh Build(Mesh original)
         {
             if (!Load()) return null;
-            if (!_entries.TryGetValue($"{original.name}|{original.vertexCount}", out var e))
+            if (!_entries.TryGetValue($"{original.name}|{original.vertexCount}", out var list))
             {
                 if (original.name.StartsWith("Body_")) Mod.Log.Warning($"No extracted data for mesh '{original.name}' ({original.vertexCount} verts). Re-run BodyExtractor if the game updated.");
+                return null;
+            }
+
+            // Pick the variant whose bindposes match the game's mesh. A mismatch means a different bind space or bone
+            // set, and skinning it would explode the mesh (a garment metres wide), so then leave the mesh alone.
+            Entry e = null; Matrix4x4[] binds = null; float best = float.MaxValue;
+            foreach (var cand in list)
+            {
+                var (mats, diff) = PickBindposes(cand, original);
+                if (diff < best) { best = diff; e = cand; binds = mats; }
+            }
+            float limit = 0.001f * 16 * Mathf.Max(1, e.Bind.Length);
+            if (float.IsNaN(best) || best > limit)
+            {
+                Mod.Log.Warning($"Extracted data for '{original.name}' doesn't match the game's bones ({list.Count} variant(s), best diff {best:F3}); not reshaping it");
                 return null;
             }
 
@@ -74,7 +89,7 @@ namespace NPCOutfits
                 }
             }
             if (e.Weights != null) m.boneWeights = new Il2CppStructArray<BoneWeight>(e.Weights);
-            m.bindposes = new Il2CppStructArray<Matrix4x4>(PickBindposes(e, original));
+            m.bindposes = new Il2CppStructArray<Matrix4x4>(binds);
 
             m.subMeshCount = e.Subs.Count;
             for (int s = 0; s < e.Subs.Count; s++)
@@ -103,7 +118,7 @@ namespace NPCOutfits
         /// The serialized matrix element order could be row- or column-major; pick whichever matches the
         /// game's own bindposes (readable even on non-readable meshes in most cases), else assume row-major.
         /// </summary>
-        static Matrix4x4[] PickBindposes(Entry e, Mesh original)
+        static (Matrix4x4[] mats, float diff) PickBindposes(Entry e, Mesh original)
         {
             Matrix4x4[] rowMajor = new Matrix4x4[e.Bind.Length], colMajor = new Matrix4x4[e.Bind.Length];
             for (int i = 0; i < e.Bind.Length; i++)
@@ -130,12 +145,12 @@ namespace NPCOutfits
                                 dr += Mathf.Abs(g - Get(rowMajor[i], row, col));
                                 dc += Mathf.Abs(g - Get(colMajor[i], row, col));
                             }
-                    Mod.Log.Msg($"Bindpose check: row-major diff {dr:F4}, column-major diff {dc:F4}");
-                    return dc < dr ? colMajor : rowMajor;
+                    return dc < dr ? (colMajor, dc) : (rowMajor, dr);
                 }
+                if (game != null && game.Length > 0) return (rowMajor, float.MaxValue); // different bone count
             }
             catch (Exception ex) { Mod.Log.Warning($"Could not compare bindposes ({ex.Message}); assuming row-major"); }
-            return rowMajor;
+            return (rowMajor, 0f); // game bindposes unavailable: trust the data
         }
 
         // Direct field access (avoids calling Unity's indexer through IL2CPP on a struct copy).
@@ -170,7 +185,7 @@ namespace NPCOutfits
                     _loadFailed = true;
                     return false;
                 }
-                _entries = new Dictionary<string, Entry>();
+                _entries = new Dictionary<string, List<Entry>>();
                 using var r = new BinaryReader(File.OpenRead(FilePath));
                 if (new string(r.ReadChars(4)) != "NPCB") throw new Exception("not an NPCOutfits body file");
                 int version = r.ReadInt32();
@@ -179,7 +194,9 @@ namespace NPCOutfits
                 for (int c = 0; c < count; c++)
                 {
                     var e = ReadEntry(r);
-                    _entries[$"{e.Name}|{e.N}"] = e;
+                    string key = $"{e.Name}|{e.N}";
+                    if (!_entries.TryGetValue(key, out var l)) _entries[key] = l = new List<Entry>();
+                    l.Add(e);
                 }
                 Mod.Log.Msg($"Loaded {count} extracted body meshes");
                 return true;
