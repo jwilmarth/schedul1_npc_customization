@@ -248,7 +248,7 @@ namespace NPCOutfits
             // (nearest body points), so belts, jackets and vests stay snug instead of being shaped on their own.
             bool isBody = orig.name.StartsWith("Body_");
             var local = isBody ? ComputeLocal(p, v) : (Transfer(p, v) ?? ComputeLocal(p, v));
-            if (isBody && orig.name.StartsWith("Body_LOD0")) _skin[v.Key] = new Skin(p.Pos, local);
+            if (isBody && orig.name.StartsWith("Body_LOD0")) _skin[v.Key] = new Skin(p.Pos, local, _field.L);
             var delta = new Vector3[n];
             for (int i = 0; i < n; i++) delta[i] = p.FromHips.MultiplyVector(local[i]);
             return Finish(orig, p, delta, out untouched);
@@ -341,12 +341,15 @@ namespace NPCOutfits
         /// <summary>The body's shape movement for one set of values, with a grid for nearest-point lookups.</summary>
         class Skin
         {
-            const float Cell = 0.05f;
+            // Hips-bone space isn't metres (the body's hips->neck length L is ~0.005 in it), so size everything by L:
+            // cells of L/10 (~5 cm on a real body).
+            readonly float Cell, Eps;
             public readonly Vector3[] Pos, Delta;
             readonly Dictionary<(int, int, int), List<int>> _grid = new();
-            public Skin(Vector3[] pos, Vector3[] delta)
+            public Skin(Vector3[] pos, Vector3[] delta, float bodyScale)
             {
                 Pos = pos; Delta = delta;
+                Cell = Mathf.Max(1e-6f, bodyScale * 0.1f); Eps = Cell * 0.1f;
                 for (int i = 0; i < pos.Length; i++)
                 {
                     var c = CellOf(pos[i]);
@@ -354,9 +357,9 @@ namespace NPCOutfits
                     l.Add(i);
                 }
             }
-            static (int, int, int) CellOf(Vector3 p) => (Mathf.FloorToInt(p.x / Cell), Mathf.FloorToInt(p.y / Cell), Mathf.FloorToInt(p.z / Cell));
+            (int, int, int) CellOf(Vector3 p) => (Mathf.FloorToInt(p.x / Cell), Mathf.FloorToInt(p.y / Cell), Mathf.FloorToInt(p.z / Cell));
 
-            /// <summary>Distance-weighted movement of the nearest few skin points (zero if none within ~15 cm).</summary>
+            /// <summary>Distance-weighted movement of the nearest few skin points (zero if none within 3 cells).</summary>
             public Vector3 At(Vector3 p)
             {
                 var (cx, cy, cz) = CellOf(p);
@@ -387,7 +390,7 @@ namespace NPCOutfits
                 for (int k = 0; k < 4; k++)
                 {
                     if (best[k] < 0) break;
-                    float w = 1f / (Mathf.Sqrt(bestD[k]) + 0.005f);
+                    float w = 1f / (Mathf.Sqrt(bestD[k]) + Eps);
                     w *= w;
                     sum += Delta[best[k]] * w; wsum += w;
                 }
@@ -406,11 +409,13 @@ namespace NPCOutfits
                 var bp = Prepare(_bodyLod0, _bodyLod0Renderer);
                 if (bp == null) return null;
                 if (_skin.Count > 32) _skin.Clear();
-                _skin[v.Key] = skin = new Skin(bp.Pos, ComputeLocal(bp, v));
+                _skin[v.Key] = skin = new Skin(bp.Pos, ComputeLocal(bp, v), _field.L);
             }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var local = new Vector3[p.N];
             for (int i = 0; i < p.N; i++) local[i] = skin.At(p.Pos[i]);
             Relax(local, p, 1);
+            Mod.Log.Msg($"Fitted clothing to the body ({p.N} verts, {sw.ElapsedMilliseconds} ms)");
             return local;
         }
 
