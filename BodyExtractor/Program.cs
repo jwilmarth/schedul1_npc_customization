@@ -31,7 +31,11 @@ foreach (var f in Directory.GetFiles(gameData).Where(p => p.EndsWith(".assets"))
         // Everything that follows the body shape: the body LODs plus 3D clothing that carries the body's
         // Gender/Weight blend shapes (belts, skirts, pants...), so the mod can reshape clothing with the body.
         var shapeNames = bf["m_Shapes"]["channels"]["Array"].Children.Select(c => c["name"].AsString).ToList();
-        if (!shapeNames.Contains("Gender") || !shapeNames.Contains("Weight")) continue;
+        // Body-following meshes: the body's Gender/Weight shapes (some clothing names the first one "Feminine"),
+        // or any mesh skinned to the avatar skeleton even without shapes (e.g. OpenVest), so body shapes can reach it.
+        int bindCount = bf["m_BindPose"]["Array"].Children.Count;
+        bool followsBody = shapeNames.Contains("Gender") || shapeNames.Contains("Feminine") || bindCount >= 20;
+        if (!followsBody) continue;
         uint verts = bf["m_VertexData"]["m_VertexCount"].AsUInt;
         if (found.Any(x => x.name == name && x.bf["m_VertexData"]["m_VertexCount"].AsUInt == verts)) continue; // duplicate copy
         found.Add((name, inst, bf));

@@ -36,7 +36,7 @@ namespace NPCOutfits
             }
 
             // New clothing meshes were just spawned: give them the body shapes too.
-            static void Postfix(AvatarAppearance __instance) => BodyMorphs.Apply(__instance);
+            static void Postfix(AvatarAppearance __instance) => AfterDressing(__instance);
         }
 
         [HarmonyPatch(typeof(AvatarAppearance), nameof(AvatarAppearance.ApplyOutfit), new[] { typeof(Il2CppList) })]
@@ -48,7 +48,7 @@ namespace NPCOutfits
                 return Intercept(__instance, FromList(__0));
             }
 
-            static void Postfix(AvatarAppearance __instance) => BodyMorphs.Apply(__instance);
+            static void Postfix(AvatarAppearance __instance) => AfterDressing(__instance);
         }
 
         // ---------------- base body (naked appearance) ----------------
@@ -86,7 +86,7 @@ namespace NPCOutfits
                 }
             }
 
-            static void Postfix(AvatarAppearance __instance) => BodyMorphs.Apply(__instance);
+            static void Postfix(AvatarAppearance __instance) => AfterDressing(__instance);
         }
 
         static void ApplyNakedDirect(AvatarAppearance appearance, NakedAppearance naked)
@@ -261,7 +261,7 @@ namespace NPCOutfits
             var baseNaked = BaseNaked(appearance);
             if (baseNaked != null)
                 ApplyNakedDirect(appearance, rule?.Body == null ? baseNaked.Clone() : BuildNaked(baseNaked, rule.Body));
-            BodyMorphs.Apply(appearance);
+            AfterDressing(appearance);
         }
 
         /// <summary>Re-apply clothing from the original outfit plus the current rule.</summary>
@@ -272,6 +272,17 @@ namespace NPCOutfits
             var rule = ConfigStore.Find(SafeId(npc));
             var baseItems = BaseOutfit(appearance);
             ApplyDirect(appearance, rule == null ? baseItems : BuildOutfit(baseItems, rule));
+            AfterDressing(appearance);
+        }
+
+        /// <summary>
+        /// After any change to body or clothes: apply body shapes, and re-check which hats hide hair. The game only
+        /// does that check at certain points, so a hairstyle changed after a hat went on poked through the hat.
+        /// </summary>
+        public static void AfterDressing(AvatarAppearance appearance)
+        {
+            BodyMorphs.Apply(appearance);
+            try { appearance.RefreshHairBlocked(); } catch (Exception e) { Mod.Log.Warning($"Hair/hat refresh failed: {e.Message}"); }
         }
 
         /// <summary>A body description from a naked appearance (used for the editor's stock values).</summary>

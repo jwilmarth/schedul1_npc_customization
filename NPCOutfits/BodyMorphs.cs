@@ -547,7 +547,7 @@ namespace NPCOutfits
             var mv = detail.vertices;
             p.Feminine = new Vector3[n];
             for (int i = 0; i < n; i++) p.Feminine[i] = mv[i];
-            int gi = detail.GetBlendShapeIndex("Gender");
+            int gi = GenderShapeIndex(detail);
             if (gi >= 0)
             {
                 var gv = new Il2CppStructArray<Vector3>(n); var gn = new Il2CppStructArray<Vector3>(n); var gt = new Il2CppStructArray<Vector3>(n);
@@ -613,6 +613,13 @@ namespace NPCOutfits
             public string[] BoneNames;
         }
 
+        /// <summary>The body's gender blend shape: "Gender" on most meshes, "Feminine" on some clothing (e.g. one vest set).</summary>
+        static int GenderShapeIndex(Mesh m)
+        {
+            int i = m.GetBlendShapeIndex("Gender");
+            return i >= 0 ? i : m.GetBlendShapeIndex("Feminine");
+        }
+
         static bool TryRead(Mesh m, SkinnedMeshRenderer r, out MeshData d)
         {
             d = default;
@@ -639,7 +646,7 @@ namespace NPCOutfits
             d.Pos = new Vector3[n]; d.Nrm = new Vector3[n]; d.ArmWeight = new float[n];
 
             Vector3[] gd = null, gn = null;
-            int gi = m.GetBlendShapeIndex("Gender");
+            int gi = GenderShapeIndex(m);
             if (gi >= 0)
             {
                 var dv = new Il2CppStructArray<Vector3>(n);
