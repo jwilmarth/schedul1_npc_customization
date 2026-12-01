@@ -109,7 +109,14 @@ namespace NPCOutfits
 
                 // The body LODs and any 3D clothing on the NPC (skirts, belts, jackets...): everything skinned to
                 // the skeleton gets the same shape so clothing follows the body. The face and unskinned bits are skipped.
-                foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                foreach (var r in renderers) // remember the detailed body: clothing copies its movement
+                {
+                    if (r == null) continue;
+                    var o = OriginalOf(r);
+                    if (o != null && o.name.StartsWith("Body_LOD0")) { _bodyLod0 = o; _bodyLod0Renderer = r; break; }
+                }
+                foreach (var r in renderers)
                 {
                     if (r == null || r == appearance._faceMesh) continue;
                     var bones = r.bones;
@@ -235,6 +242,21 @@ namespace NPCOutfits
             untouched = false;
             var p = Prepare(orig, r);
             if (p == null) { untouched = true; return null; }
+            int n = p.N;
+
+            // The body works its shape out from the measurements; clothing copies what the skin under it does
+            // (nearest body points), so belts, jackets and vests stay snug instead of being shaped on their own.
+            bool isBody = orig.name.StartsWith("Body_");
+            var local = isBody ? ComputeLocal(p, v) : (Transfer(p, v) ?? ComputeLocal(p, v));
+            if (isBody && orig.name.StartsWith("Body_LOD0")) _skin[v.Key] = new Skin(p.Pos, local);
+            var delta = new Vector3[n];
+            for (int i = 0; i < n; i++) delta[i] = p.FromHips.MultiplyVector(local[i]);
+            return Finish(orig, p, delta, out untouched);
+        }
+
+        /// <summary>The shape as a movement per vertex, in hips-bone space.</summary>
+        static Vector3[] ComputeLocal(Prepared p, Values v)
+        {
             var f = _field;
             int n = p.N;
 
@@ -308,9 +330,94 @@ namespace NPCOutfits
 
             // Light relaxation over the (now denser) surface, then pin the centre lines for cleavage / cleft.
             Relax(breast, p, 2); Relax(glute, p, 2); Relax(hips, p, 2);
-            var delta = new Vector3[n];
+            var local = new Vector3[n];
             for (int i = 0; i < n; i++)
-                delta[i] = p.FromHips.MultiplyVector(breast[i] * breastMask[i] + glute[i] * gluteMask[i] + hips[i] + muscle[i]);
+                local[i] = breast[i] * breastMask[i] + glute[i] * gluteMask[i] + hips[i] + muscle[i];
+            return local;
+        }
+
+        // ---------------------------------------------------------------- clothing follows the skin
+
+        /// <summary>The body's shape movement for one set of values, with a grid for nearest-point lookups.</summary>
+        class Skin
+        {
+            const float Cell = 0.05f;
+            public readonly Vector3[] Pos, Delta;
+            readonly Dictionary<(int, int, int), List<int>> _grid = new();
+            public Skin(Vector3[] pos, Vector3[] delta)
+            {
+                Pos = pos; Delta = delta;
+                for (int i = 0; i < pos.Length; i++)
+                {
+                    var c = CellOf(pos[i]);
+                    if (!_grid.TryGetValue(c, out var l)) _grid[c] = l = new List<int>();
+                    l.Add(i);
+                }
+            }
+            static (int, int, int) CellOf(Vector3 p) => (Mathf.FloorToInt(p.x / Cell), Mathf.FloorToInt(p.y / Cell), Mathf.FloorToInt(p.z / Cell));
+
+            /// <summary>Distance-weighted movement of the nearest few skin points (zero if none within ~15 cm).</summary>
+            public Vector3 At(Vector3 p)
+            {
+                var (cx, cy, cz) = CellOf(p);
+                Span<int> best = stackalloc int[4]; Span<float> bestD = stackalloc float[4];
+                for (int k = 0; k < 4; k++) { best[k] = -1; bestD[k] = float.MaxValue; }
+                for (int reach = 1; reach <= 3; reach++)
+                {
+                    for (int x = cx - reach; x <= cx + reach; x++)
+                        for (int y = cy - reach; y <= cy + reach; y++)
+                            for (int z = cz - reach; z <= cz + reach; z++)
+                            {
+                                // only the new outer shell on wider passes
+                                if (reach > 1 && Math.Abs(x - cx) < reach && Math.Abs(y - cy) < reach && Math.Abs(z - cz) < reach) continue;
+                                if (!_grid.TryGetValue((x, y, z), out var l)) continue;
+                                foreach (int i in l)
+                                {
+                                    float d = (Pos[i] - p).sqrMagnitude;
+                                    if (d >= bestD[3]) continue;
+                                    int k = 3;
+                                    while (k > 0 && bestD[k - 1] > d) { bestD[k] = bestD[k - 1]; best[k] = best[k - 1]; k--; }
+                                    bestD[k] = d; best[k] = i;
+                                }
+                            }
+                    if (best[0] >= 0 && bestD[0] <= (reach * Cell) * (reach * Cell)) break; // nothing closer can be outside
+                }
+                if (best[0] < 0) return Vector3.zero;
+                Vector3 sum = Vector3.zero; float wsum = 0;
+                for (int k = 0; k < 4; k++)
+                {
+                    if (best[k] < 0) break;
+                    float w = 1f / (Mathf.Sqrt(bestD[k]) + 0.005f);
+                    w *= w;
+                    sum += Delta[best[k]] * w; wsum += w;
+                }
+                return sum / wsum;
+            }
+        }
+
+        static readonly Dictionary<string, Skin> _skin = new();
+        static Mesh _bodyLod0; static SkinnedMeshRenderer _bodyLod0Renderer; // where to get the skin from
+
+        static Vector3[] Transfer(Prepared p, Values v)
+        {
+            if (!_skin.TryGetValue(v.Key, out var skin))
+            {
+                if (_bodyLod0 == null || _bodyLod0Renderer == null) return null;
+                var bp = Prepare(_bodyLod0, _bodyLod0Renderer);
+                if (bp == null) return null;
+                if (_skin.Count > 32) _skin.Clear();
+                _skin[v.Key] = skin = new Skin(bp.Pos, ComputeLocal(bp, v));
+            }
+            var local = new Vector3[p.N];
+            for (int i = 0; i < p.N; i++) local[i] = skin.At(p.Pos[i]);
+            Relax(local, p, 1);
+            return local;
+        }
+
+        static Mesh Finish(Mesh orig, Prepared p, Vector3[] delta, out bool untouched)
+        {
+            untouched = false;
+            int n = p.N;
 
             // Nothing moved (e.g. shoes, hats)? Keep the game's mesh rather than making a pointless copy.
             float maxMove = 0;
